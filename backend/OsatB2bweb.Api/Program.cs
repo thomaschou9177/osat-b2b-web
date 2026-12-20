@@ -2,6 +2,17 @@ using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var connString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException("缺少 ConnectionStrings:DefaultConnection 設定");
+
+builder.Services.AddSingleton(_ =>
+{
+    var dataSourceBuilder = new NpgsqlDataSourceBuilder(connString);
+    return dataSourceBuilder.Build();
+});
+
+builder.Services.AddControllers();
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("FrontendDev", policy =>
@@ -16,17 +27,9 @@ var app = builder.Build();
 
 app.UseCors("FrontendDev");
 
-app.MapGet("/api/db-check", async (IConfiguration config, CancellationToken ct) =>
+app.MapGet("/api/db-check", async (NpgsqlDataSource dataSource, CancellationToken ct) =>
 {
-    var connString = config.GetConnectionString("DefaultConnection");
-    if (string.IsNullOrWhiteSpace(connString))
-    {
-        return Results.Problem("缺少 ConnectionStrings:DefaultConnection 設定");
-    }
-
-    await using var conn = new NpgsqlConnection(connString);
-    await conn.OpenAsync(ct);
-
+    await using var conn = await dataSource.OpenConnectionAsync(ct);
     await using var cmd = new NpgsqlCommand(
         """
         SELECT current_database(),
@@ -44,5 +47,7 @@ app.MapGet("/api/db-check", async (IConfiguration config, CancellationToken ct) 
         tableCount = reader.GetInt64(1)
     });
 });
+
+app.MapControllers();
 
 app.Run();
