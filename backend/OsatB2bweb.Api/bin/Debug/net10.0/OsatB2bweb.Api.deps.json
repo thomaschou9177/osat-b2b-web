@@ -1,0 +1,23 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {
+      "OsatB2bweb.Api/1.0.0": {
+        "runtime": {
+          "OsatB2bweb.Api.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "OsatB2bweb.Api/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}
