@@ -29,44 +29,59 @@ public class WorkOrdersController(NpgsqlDataSource dataSource) : ControllerBase
         """;
 
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<WorkOrderDto>>> GetWorkOrders(
-        [FromQuery] long? customerId,
-        [FromQuery] string? status,
-        [FromQuery] string? keyword,
-        CancellationToken ct)
+public async Task<ActionResult<IReadOnlyList<WorkOrderDto>>> GetWorkOrders(
+    [FromQuery] long? customerId,
+    [FromQuery] string? status,
+    [FromQuery] string? keyword,
+    CancellationToken ct)
+{
+    var sql =
+        $"""
+        {BaseSelectSql}
+        WHERE (@customer_id::bigint IS NULL OR w.customer_id = @customer_id::bigint)
+          AND (@status::text IS NULL OR @status::text = '' OR w.status = @status::text)
+          AND (
+              @keyword::text IS NULL OR @keyword::text = ''
+              OR w.work_order_no ILIKE @pattern::text
+              OR COALESCE(w.lot_no, '') ILIKE @pattern::text
+          )
+        ORDER BY w.created_at DESC, w.id DESC;
+        """;
+
+    var trimmedStatus = string.IsNullOrWhiteSpace(status) ? null : status.Trim();
+    var trimmedKeyword = string.IsNullOrWhiteSpace(keyword) ? null : keyword.Trim();
+    var pattern = trimmedKeyword is null ? null : $"%{trimmedKeyword}%";
+
+    var results = new List<WorkOrderDto>();
+
+    await using var conn = await dataSource.OpenConnectionAsync(ct);
+    await using var cmd = new NpgsqlCommand(sql, conn);
+
+    cmd.Parameters.Add(new NpgsqlParameter("customer_id", NpgsqlTypes.NpgsqlDbType.Bigint)
     {
-        var sql =
-            $"""
-            {BaseSelectSql}
-            WHERE (@customer_id IS NULL OR w.customer_id = @customer_id)
-              AND (@status IS NULL OR @status = '' OR w.status = @status)
-              AND (
-                  @keyword IS NULL OR @keyword = ''
-                  OR w.work_order_no ILIKE @pattern
-                  OR COALESCE(w.lot_no, '') ILIKE @pattern
-              )
-            ORDER BY w.created_at DESC, w.id DESC;
-            """;
+        Value = customerId.HasValue ? customerId.Value : DBNull.Value
+    });
+    cmd.Parameters.Add(new NpgsqlParameter("status", NpgsqlTypes.NpgsqlDbType.Text)
+    {
+        Value = (object?)trimmedStatus ?? DBNull.Value
+    });
+    cmd.Parameters.Add(new NpgsqlParameter("keyword", NpgsqlTypes.NpgsqlDbType.Text)
+    {
+        Value = (object?)trimmedKeyword ?? DBNull.Value
+    });
+    cmd.Parameters.Add(new NpgsqlParameter("pattern", NpgsqlTypes.NpgsqlDbType.Text)
+    {
+        Value = (object?)pattern ?? DBNull.Value
+    });
 
-        var pattern = string.IsNullOrWhiteSpace(keyword) ? string.Empty : $"%{keyword.Trim()}%";
-        var results = new List<WorkOrderDto>();
-
-        await using var conn = await dataSource.OpenConnectionAsync(ct);
-        await using var cmd = new NpgsqlCommand(sql, conn);
-
-        cmd.Parameters.AddWithValue("customer_id", (object?)customerId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("status", (object?)status?.Trim() ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("keyword", (object?)keyword?.Trim() ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("pattern", pattern);
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            results.Add(MapWorkOrder(reader));
-        }
-
-        return Ok(results);
+    await using var reader = await cmd.ExecuteReaderAsync(ct);
+    while (await reader.ReadAsync(ct))
+    {
+        results.Add(MapWorkOrder(reader));
     }
+
+    return Ok(results);
+}
 
     [HttpPost]
     public async Task<ActionResult<WorkOrderDto>> CreateWorkOrder(
