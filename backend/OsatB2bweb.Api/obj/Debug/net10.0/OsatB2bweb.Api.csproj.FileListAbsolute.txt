@@ -26,3 +26,10 @@ D:\osat-b2b-web\backend\OsatB2bweb.Api\obj\Debug\net10.0\refint\OsatB2bweb.Api.d
 D:\osat-b2b-web\backend\OsatB2bweb.Api\obj\Debug\net10.0\OsatB2bweb.Api.pdb
 D:\osat-b2b-web\backend\OsatB2bweb.Api\obj\Debug\net10.0\OsatB2bweb.Api.genruntimeconfig.cache
 D:\osat-b2b-web\backend\OsatB2bweb.Api\obj\Debug\net10.0\ref\OsatB2bweb.Api.dll
+D:\osat-b2b-web\backend\OsatB2bweb.Api\bin\Debug\net10.0\Microsoft.Extensions.DependencyInjection.Abstractions.dll
+D:\osat-b2b-web\backend\OsatB2bweb.Api\bin\Debug\net10.0\Microsoft.Extensions.Logging.Abstractions.dll
+D:\osat-b2b-web\backend\OsatB2bweb.Api\bin\Debug\net10.0\Npgsql.dll
+D:\osat-b2b-web\backend\OsatB2bweb.Api\bin\Debug\net10.0\System.Diagnostics.DiagnosticSource.dll
+D:\osat-b2b-web\backend\OsatB2bweb.Api\obj\Debug\net10.0\OsatB2bweb.Api.csproj.AssemblyReference.cache
+D:\osat-b2b-web\backend\OsatB2bweb.Api\obj\Debug\net10.0\OsatB2bweb.Api.sourcelink.json
+D:\osat-b2b-web\backend\OsatB2bweb.Api\obj\Debug\net10.0\OsatB2bw.C65E06E7.Up2Date

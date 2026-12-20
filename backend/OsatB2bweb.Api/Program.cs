@@ -1,34 +1,48 @@
+using Npgsql;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("FrontendDev", policy =>
+    {
+        policy.WithOrigins("http://localhost:5173")
+              .AllowAnyHeader()
+              .AllowAnyMethod();
+    });
+});
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
+app.UseCors("FrontendDev");
 
-app.UseHttpsRedirection();
-
-var summaries = new[]
+app.MapGet("/api/db-check", async (IConfiguration config, CancellationToken ct) =>
 {
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
+    var connString = config.GetConnectionString("DefaultConnection");
+    if (string.IsNullOrWhiteSpace(connString))
+    {
+        return Results.Problem("缺少 ConnectionStrings:DefaultConnection 設定");
+    }
 
-app.MapGet("/weatherforecast", () =>
-{
-    var forecast =  Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
+    await using var conn = new NpgsqlConnection(connString);
+    await conn.OpenAsync(ct);
+
+    await using var cmd = new NpgsqlCommand(
+        """
+        SELECT current_database(),
+               (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public') AS table_count;
+        """,
+        conn);
+
+    await using var reader = await cmd.ExecuteReaderAsync(ct);
+    await reader.ReadAsync(ct);
+
+    return Results.Ok(new
+    {
+        status = "connected",
+        database = reader.GetString(0),
+        tableCount = reader.GetInt64(1)
+    });
 });
 
 app.Run();
-
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
