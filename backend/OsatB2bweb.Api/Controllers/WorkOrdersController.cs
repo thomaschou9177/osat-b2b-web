@@ -154,10 +154,10 @@ public async Task<ActionResult<IReadOnlyList<WorkOrderDto>>> GetWorkOrders(
             await using (var logCmd = new NpgsqlCommand(
                 """
                 INSERT INTO work_order_status_logs (
-                    work_order_id, from_status, to_status, note, changed_by
+                    work_order_id, from_status, to_status, changed_by
                 )
                 VALUES (
-                    @work_order_id, NULL, @to_status, @note, @changed_by
+                    @work_order_id, NULL, @to_status, @changed_by
                 );
                 """,
                 conn, tx))
