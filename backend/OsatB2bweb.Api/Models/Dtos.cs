@@ -34,6 +34,29 @@ public record WorkOrderStatusLogDto(
     DateTimeOffset ChangedAt
 );
 
+public record ImportBatchDto(
+    long Id,
+    string BatchCode,
+    string? SourceFilename,
+    int TotalRows,
+    int SuccessRows,
+    int FailedRows,
+    string Status,
+    DateTimeOffset StartedAt,
+    DateTimeOffset? FinishedAt
+);
+
+public record ImportErrorDto(
+    long Id,
+    long BatchId,
+    int RowNumber,
+    string? WorkOrderNo,
+    string ErrorCode,
+    string ErrorMessage,
+    string? RawPayload,
+    DateTimeOffset CreatedAt
+);
+
 public record CreateWorkOrderRequest(
     string WorkOrderNo,
     long CustomerId,
@@ -50,4 +73,22 @@ public record UpdateWorkOrderStatusRequest(
     int? CompletedQty,
     string? Reason,
     string? ChangedBy
+);
+
+public record CreateImportBatchRequest(
+    string? BatchCode,
+    string? SourceFilename,
+    string? ChangedBy,
+    IReadOnlyList<ImportWorkOrderRowItem> Rows
+);
+
+public record ImportWorkOrderRowItem(
+    string? WorkOrderNo,
+    long? CustomerId,
+    string? CustomerCode,
+    string? LotNo,
+    string? ServiceType,
+    int? RequestedQty,
+    string? DueDate,
+    string? Remark
 );
