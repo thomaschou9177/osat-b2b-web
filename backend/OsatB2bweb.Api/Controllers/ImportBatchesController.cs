@@ -339,37 +339,40 @@ public class ImportBatchesController(NpgsqlDataSource dataSource) : ControllerBa
     }
 
     private static async Task InsertImportErrorAsync(
-        NpgsqlConnection conn,
-        NpgsqlTransaction tx,
-        long batchId,
-        int rowNumber,
-        string? workOrderNo,
-        string errorCode,
-        string errorMessage,
-        string rawPayload,
-        CancellationToken ct)
+    NpgsqlConnection conn,
+    NpgsqlTransaction tx,
+    long batchId,
+    int rowNumber,
+    string? workOrderNo,
+    string errorCode,
+    string errorMessage,
+    string rawPayload,
+    CancellationToken ct)
+{
+    await using var cmd = new NpgsqlCommand(
+        """
+        INSERT INTO import_errors (
+            batch_id, row_number, work_order_no, error_code, error_message, raw_payload
+        )
+        VALUES (
+            @batch_id, @row_number, @work_order_no, @error_code, @error_message, @raw_payload::jsonb
+        );
+        """,
+        conn, tx);
+
+    cmd.Parameters.AddWithValue("batch_id", batchId);
+    cmd.Parameters.AddWithValue("row_number", rowNumber);
+    cmd.Parameters.AddWithValue("work_order_no",
+        string.IsNullOrWhiteSpace(workOrderNo) ? DBNull.Value : workOrderNo);
+    cmd.Parameters.AddWithValue("error_code", errorCode);
+    cmd.Parameters.AddWithValue("error_message", errorMessage);
+    cmd.Parameters.Add(new NpgsqlParameter("raw_payload", NpgsqlTypes.NpgsqlDbType.Jsonb)
     {
-        await using var cmd = new NpgsqlCommand(
-            """
-            INSERT INTO import_errors (
-                batch_id, row_number, work_order_no, error_code, error_message, raw_payload
-            )
-            VALUES (
-                @batch_id, @row_number, @work_order_no, @error_code, @error_message, @raw_payload
-            );
-            """,
-            conn, tx);
+        Value = rawPayload
+    });
 
-        cmd.Parameters.AddWithValue("batch_id", batchId);
-        cmd.Parameters.AddWithValue("row_number", rowNumber);
-        cmd.Parameters.AddWithValue("work_order_no",
-            string.IsNullOrWhiteSpace(workOrderNo) ? DBNull.Value : workOrderNo);
-        cmd.Parameters.AddWithValue("error_code", errorCode);
-        cmd.Parameters.AddWithValue("error_message", errorMessage);
-        cmd.Parameters.AddWithValue("raw_payload", rawPayload);
-
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
+    await cmd.ExecuteNonQueryAsync(ct);
+}
 
     private static ImportBatchDto MapBatch(NpgsqlDataReader reader) => new(
         Id: reader.GetInt64(0),
