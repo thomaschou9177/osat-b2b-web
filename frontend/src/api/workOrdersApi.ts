@@ -1,9 +1,9 @@
 import type {
-    CreateWorkOrderPayload,
-    Customer,
-    UpdateWorkOrderStatusPayload,
-    WorkOrder,
-    WorkOrderStatusLog,
+  CreateWorkOrderPayload,
+  Customer,
+  UpdateWorkOrderStatusPayload,
+  WorkOrder,
+  WorkOrderStatusLog,
 } from "../types/workOrder";
 
 const BASE_URL =
@@ -74,4 +74,50 @@ export async function fetchWorkOrderLogs(
 ): Promise<WorkOrderStatusLog[]> {
   const res = await fetch(`${BASE_URL}/api/work-orders/${id}/logs`);
   return parseJson<WorkOrderStatusLog[]>(res);
+}
+
+import type {
+  CreateImportBatchPayload,
+  ImportBatch,
+  ImportError,
+  WorkOrderSummaryReport,
+} from "../types/workOrder";
+
+export async function fetchImportBatches(): Promise<ImportBatch[]> {
+  const res = await fetch(`${BASE_URL}/api/import-batches`);
+  return parseJson<ImportBatch[]>(res);
+}
+
+export async function fetchImportBatchErrors(
+  batchId: number
+): Promise<ImportError[]> {
+  const res = await fetch(`${BASE_URL}/api/import-batches/${batchId}/errors`);
+  return parseJson<ImportError[]>(res);
+}
+
+export async function createImportBatch(
+  payload: CreateImportBatchPayload
+): Promise<ImportBatch> {
+  const res = await fetch(`${BASE_URL}/api/import-batches`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseJson<ImportBatch>(res);
+}
+
+export async function fetchWorkOrdersSummary(params?: {
+  customerId?: number | "";
+  status?: string;
+}): Promise<WorkOrderSummaryReport> {
+  const search = new URLSearchParams();
+  if (params?.customerId) search.set("customerId", String(params.customerId));
+  if (params?.status) search.set("status", params.status);
+
+  const query = search.toString();
+  const url = `${BASE_URL}/api/reports/work-orders-summary${
+    query ? `?${query}` : ""
+  }`;
+  const res = await fetch(url);
+  return parseJson<WorkOrderSummaryReport>(res);
 }
