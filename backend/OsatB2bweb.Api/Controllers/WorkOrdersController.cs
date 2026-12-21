@@ -193,7 +193,154 @@ public async Task<ActionResult<IReadOnlyList<WorkOrderDto>>> GetWorkOrders(
             throw;
         }
     }
+    [HttpPatch("{id:long}/status")]
+public async Task<ActionResult<WorkOrderDto>> UpdateWorkOrderStatus(
+    long id,
+    [FromBody] UpdateWorkOrderStatusRequest request,
+    CancellationToken ct)
+{
+    if (string.IsNullOrWhiteSpace(request.ToStatus))
+    {
+        return BadRequest(new { message = "toStatus 為必填欄位" });
+    }
 
+    var targetStatus = request.ToStatus.Trim().ToUpperInvariant();
+    var allowedStatuses = new HashSet<string> { "PENDING", "IN_PROGRESS", "HOLD", "COMPLETED", "CANCELLED" };
+    if (!allowedStatuses.Contains(targetStatus))
+    {
+        return BadRequest(new { message = $"不支援的狀態值: {request.ToStatus}" });
+    }
+
+    await using var conn = await dataSource.OpenConnectionAsync(ct);
+    await using var tx = await conn.BeginTransactionAsync(ct);
+
+    try
+    {
+        string currentStatus;
+        int requestedQty;
+        int currentCompletedQty;
+
+        await using (var selectCurrentCmd = new NpgsqlCommand(
+            """
+            SELECT status, requested_qty, completed_qty
+            FROM work_orders
+            WHERE id = @id
+            FOR UPDATE;
+            """,
+            conn, tx))
+        {
+            selectCurrentCmd.Parameters.AddWithValue("id", id);
+            await using var reader = await selectCurrentCmd.ExecuteReaderAsync(ct);
+
+            if (!await reader.ReadAsync(ct))
+            {
+                await tx.RollbackAsync(ct);
+                return NotFound(new { message = $"找不到委工單 ID: {id}" });
+            }
+
+            currentStatus = reader.GetString(0);
+            requestedQty = reader.GetInt32(1);
+            currentCompletedQty = reader.GetInt32(2);
+        }
+
+        var nextCompletedQty = request.CompletedQty ?? currentCompletedQty;
+        if (nextCompletedQty < 0 || nextCompletedQty > requestedQty)
+        {
+            await tx.RollbackAsync(ct);
+            return BadRequest(new
+            {
+                message = $"completedQty 必須介於 0 與 requestedQty ({requestedQty}) 之間"
+            });
+        }
+
+        await using (var updateCmd = new NpgsqlCommand(
+            """
+            UPDATE work_orders
+            SET status = @status,
+                completed_qty = @completed_qty
+            WHERE id = @id;
+            """,
+            conn, tx))
+        {
+            updateCmd.Parameters.AddWithValue("id", id);
+            updateCmd.Parameters.AddWithValue("status", targetStatus);
+            updateCmd.Parameters.AddWithValue("completed_qty", nextCompletedQty);
+            await updateCmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var logCmd = new NpgsqlCommand(
+            """
+            INSERT INTO work_order_status_logs (
+                work_order_id, from_status, to_status, changed_by, reason
+            )
+            VALUES (
+                @work_order_id, @from_status, @to_status, @changed_by, @reason
+            );
+            """,
+            conn, tx))
+        {
+            logCmd.Parameters.AddWithValue("work_order_id", id);
+            logCmd.Parameters.AddWithValue("from_status", currentStatus);
+            logCmd.Parameters.AddWithValue("to_status", targetStatus);
+            logCmd.Parameters.AddWithValue("changed_by",
+                string.IsNullOrWhiteSpace(request.ChangedBy) ? "SYSTEM" : request.ChangedBy.Trim());
+            logCmd.Parameters.AddWithValue("reason",
+                string.IsNullOrWhiteSpace(request.Reason) ? DBNull.Value : request.Reason.Trim());
+
+            await logCmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+
+        await using var selectUpdatedCmd = new NpgsqlCommand($"{BaseSelectSql} WHERE w.id = @id;", conn);
+        selectUpdatedCmd.Parameters.AddWithValue("id", id);
+
+        await using var updatedReader = await selectUpdatedCmd.ExecuteReaderAsync(ct);
+        await updatedReader.ReadAsync(ct);
+        return Ok(MapWorkOrder(updatedReader));
+    }
+    catch
+    {
+        await tx.RollbackAsync(ct);
+        throw;
+    }
+}
+
+[HttpGet("{id:long}/logs")]
+public async Task<ActionResult<IReadOnlyList<WorkOrderStatusLogDto>>> GetWorkOrderLogs(
+    long id,
+    CancellationToken ct)
+{
+    var logs = new List<WorkOrderStatusLogDto>();
+
+    await using var conn = await dataSource.OpenConnectionAsync(ct);
+    await using var cmd = new NpgsqlCommand(
+        """
+        SELECT id, work_order_id, from_status, to_status, changed_by, reason, changed_at
+        FROM work_order_status_logs
+        WHERE work_order_id = @work_order_id
+        ORDER BY id ASC;
+        """,
+        conn);
+
+    cmd.Parameters.AddWithValue("work_order_id", id);
+
+    await using var reader = await cmd.ExecuteReaderAsync(ct);
+    while (await reader.ReadAsync(ct))
+    {
+        logs.Add(new WorkOrderStatusLogDto(
+            Id: reader.GetInt64(0),
+            WorkOrderId: reader.GetInt64(1),
+            FromStatus: reader.IsDBNull(2) ? null : reader.GetString(2),
+            ToStatus: reader.GetString(3),
+            ChangedBy: reader.IsDBNull(4) ? null : reader.GetString(4),
+            Reason: reader.IsDBNull(5) ? null : reader.GetString(5),
+            ChangedAt: reader.GetFieldValue<DateTimeOffset>(6)
+        ));
+    }
+
+    return Ok(logs);
+}
     private static WorkOrderDto MapWorkOrder(NpgsqlDataReader reader) => new(
         Id: reader.GetInt64(0),
         WorkOrderNo: reader.GetString(1),
