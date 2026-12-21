@@ -1,7 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
+using NpgsqlTypes;
 using OsatB2bweb.Api.Models;
-
+using System.Globalization;
 namespace OsatB2bweb.Api.Controllers;
 
 [ApiController]
@@ -85,114 +86,135 @@ public async Task<ActionResult<IReadOnlyList<WorkOrderDto>>> GetWorkOrders(
 
     [HttpPost]
     public async Task<ActionResult<WorkOrderDto>> CreateWorkOrder(
-        [FromBody] CreateWorkOrderRequest request,
-        CancellationToken ct)
+    [FromBody] CreateWorkOrderRequest request,
+    CancellationToken ct)
+{
+    if (string.IsNullOrWhiteSpace(request.WorkOrderNo))
     {
-        if (string.IsNullOrWhiteSpace(request.WorkOrderNo))
+        return BadRequest(new { message = "workOrderNo 為必填欄位" });
+    }
+
+    if (request.RequestedQty <= 0)
+    {
+        return BadRequest(new { message = "requestedQty 必須大於 0" });
+    }
+
+    DateOnly? parsedDueDate = request.DueDate;
+    // DateOnly? parsedDueDate = null;
+    // if (!string.IsNullOrWhiteSpace(request.DueDate))
+    // {
+    //     if (!DateOnly.TryParseExact(
+    //             request.DueDate.Trim(),
+    //             "yyyy-MM-dd",
+    //             CultureInfo.InvariantCulture,
+    //             DateTimeStyles.None,
+    //             out var d))
+    //     {
+    //         return BadRequest(new { message = $"dueDate 格式錯誤（需為 YYYY-MM-DD）：{request.DueDate}" });
+    //     }
+    //     parsedDueDate = d;
+    // }
+
+    await using var conn = await dataSource.OpenConnectionAsync(ct);
+
+    await using (var checkCustomerCmd = new NpgsqlCommand(
+        "SELECT is_active FROM customers WHERE id = @customer_id;", conn))
+    {
+        checkCustomerCmd.Parameters.AddWithValue("customer_id", request.CustomerId);
+        var customerObj = await checkCustomerCmd.ExecuteScalarAsync(ct);
+
+        if (customerObj is null)
         {
-            return BadRequest(new { message = "workOrderNo 為必填欄位" });
+            return BadRequest(new { message = $"找不到指定的客戶 ID: {request.CustomerId}" });
         }
 
-        if (request.RequestedQty <= 0)
+        if (customerObj is bool isActive && !isActive)
         {
-            return BadRequest(new { message = "requestedQty 必須大於 0" });
-        }
-
-        await using var conn = await dataSource.OpenConnectionAsync(ct);
-
-        await using (var checkCustomerCmd = new NpgsqlCommand(
-            "SELECT is_active FROM customers WHERE id = @customer_id;", conn))
-        {
-            checkCustomerCmd.Parameters.AddWithValue("customer_id", request.CustomerId);
-            var customerObj = await checkCustomerCmd.ExecuteScalarAsync(ct);
-
-            if (customerObj is null)
-            {
-                return BadRequest(new { message = $"找不到指定的客戶 ID: {request.CustomerId}" });
-            }
-
-            if (customerObj is bool isActive && !isActive)
-            {
-                return BadRequest(new { message = "該客戶目前已停用，無法建立委工單" });
-            }
-        }
-
-        await using var tx = await conn.BeginTransactionAsync(ct);
-
-        try
-        {
-            const string initialStatus = "PENDING";
-            long newWorkOrderId;
-
-            await using (var insertCmd = new NpgsqlCommand(
-                """
-                INSERT INTO work_orders (
-                    work_order_no, customer_id, lot_no, service_type,
-                    requested_qty, completed_qty, status, due_date, remark
-                )
-                VALUES (
-                    @work_order_no, @customer_id, @lot_no, @service_type,
-                    @requested_qty, 0, @status, @due_date, @remark
-                )
-                RETURNING id;
-                """,
-                conn, tx))
-            {
-                insertCmd.Parameters.AddWithValue("work_order_no", request.WorkOrderNo.Trim());
-                insertCmd.Parameters.AddWithValue("customer_id", request.CustomerId);
-                insertCmd.Parameters.AddWithValue("lot_no", (object?)request.LotNo?.Trim() ?? DBNull.Value);
-                insertCmd.Parameters.AddWithValue("service_type", (object?)request.ServiceType?.Trim() ?? DBNull.Value);
-                insertCmd.Parameters.AddWithValue("requested_qty", request.RequestedQty);
-                insertCmd.Parameters.AddWithValue("status", initialStatus);
-                insertCmd.Parameters.AddWithValue("due_date", (object?)request.DueDate ?? DBNull.Value);
-                insertCmd.Parameters.AddWithValue("remark", (object?)request.Remark?.Trim() ?? DBNull.Value);
-
-                var idObj = await insertCmd.ExecuteScalarAsync(ct);
-                newWorkOrderId = Convert.ToInt64(idObj);
-            }
-
-            await using (var logCmd = new NpgsqlCommand(
-                """
-                INSERT INTO work_order_status_logs (
-                    work_order_id, from_status, to_status, changed_by
-                )
-                VALUES (
-                    @work_order_id, NULL, @to_status, @changed_by
-                );
-                """,
-                conn, tx))
-            {
-                logCmd.Parameters.AddWithValue("work_order_id", newWorkOrderId);
-                logCmd.Parameters.AddWithValue("to_status", initialStatus);
-                logCmd.Parameters.AddWithValue("note", "建立委工單");
-                logCmd.Parameters.AddWithValue("changed_by",
-                    string.IsNullOrWhiteSpace(request.ChangedBy) ? "SYSTEM" : request.ChangedBy.Trim());
-
-                await logCmd.ExecuteNonQueryAsync(ct);
-            }
-
-            await tx.CommitAsync(ct);
-
-            await using var selectCmd = new NpgsqlCommand($"{BaseSelectSql} WHERE w.id = @id;", conn);
-            selectCmd.Parameters.AddWithValue("id", newWorkOrderId);
-
-            await using var reader = await selectCmd.ExecuteReaderAsync(ct);
-            await reader.ReadAsync(ct);
-            var created = MapWorkOrder(reader);
-
-            return Created($"/api/work-orders/{created.Id}", created);
-        }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
-        {
-            await tx.RollbackAsync(ct);
-            return Conflict(new { message = $"委工單號 {request.WorkOrderNo.Trim()} 已存在" });
-        }
-        catch
-        {
-            await tx.RollbackAsync(ct);
-            throw;
+            return BadRequest(new { message = "該客戶目前已停用，無法建立委工單" });
         }
     }
+
+    await using var tx = await conn.BeginTransactionAsync(ct);
+
+    try
+    {
+        const string initialStatus = "PENDING";
+        long newWorkOrderId;
+
+        await using (var insertCmd = new NpgsqlCommand(
+            """
+            INSERT INTO work_orders (
+                work_order_no, customer_id, lot_no, service_type,
+                requested_qty, completed_qty, status, due_date, remark
+            )
+            VALUES (
+                @work_order_no, @customer_id, @lot_no, @service_type,
+                @requested_qty, 0, @status, @due_date, @remark
+            )
+            RETURNING id;
+            """,
+            conn, tx))
+        {
+            insertCmd.Parameters.AddWithValue("work_order_no", request.WorkOrderNo.Trim());
+            insertCmd.Parameters.AddWithValue("customer_id", request.CustomerId);
+            insertCmd.Parameters.AddWithValue("lot_no",
+                string.IsNullOrWhiteSpace(request.LotNo) ? DBNull.Value : request.LotNo.Trim());
+            insertCmd.Parameters.AddWithValue("service_type",
+                string.IsNullOrWhiteSpace(request.ServiceType) ? DBNull.Value : request.ServiceType.Trim());
+            insertCmd.Parameters.AddWithValue("requested_qty", request.RequestedQty);
+            insertCmd.Parameters.AddWithValue("status", initialStatus);
+            insertCmd.Parameters.Add(new NpgsqlParameter("due_date", NpgsqlDbType.Date)
+            {
+                Value = parsedDueDate.HasValue ? parsedDueDate.Value : DBNull.Value
+            });
+            insertCmd.Parameters.AddWithValue("remark",
+                string.IsNullOrWhiteSpace(request.Remark) ? DBNull.Value : request.Remark.Trim());
+
+            var idObj = await insertCmd.ExecuteScalarAsync(ct);
+            newWorkOrderId = Convert.ToInt64(idObj);
+        }
+
+        await using (var logCmd = new NpgsqlCommand(
+            """
+            INSERT INTO work_order_status_logs (
+                work_order_id, from_status, to_status, changed_by
+            )
+            VALUES (
+                @work_order_id, NULL, @to_status, @changed_by
+            );
+            """,
+            conn, tx))
+        {
+            logCmd.Parameters.AddWithValue("work_order_id", newWorkOrderId);
+            logCmd.Parameters.AddWithValue("to_status", initialStatus);
+            logCmd.Parameters.AddWithValue("changed_by",
+                string.IsNullOrWhiteSpace(request.ChangedBy) ? "SYSTEM" : request.ChangedBy.Trim());
+
+            await logCmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+
+        await using var selectCmd = new NpgsqlCommand($"{BaseSelectSql} WHERE w.id = @id;", conn);
+        selectCmd.Parameters.AddWithValue("id", newWorkOrderId);
+
+        await using var reader = await selectCmd.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+        var created = MapWorkOrder(reader);
+
+        return Created($"/api/work-orders/{created.Id}", created);
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+    {
+        await tx.RollbackAsync(ct);
+        return Conflict(new { message = $"委工單號 {request.WorkOrderNo.Trim()} 已存在" });
+    }
+    catch
+    {
+        await tx.RollbackAsync(ct);
+        throw;
+    }
+}
 
 
 
@@ -225,8 +247,8 @@ public async Task<ActionResult<WorkOrderDto>> UpdateWorkOrderStatus(
     try
     {
         string currentStatus;
-        int requestedQty;
-        int currentCompletedQty;
+        long requestedQty;
+        long currentCompletedQty;
 
         await using (var selectCurrentCmd = new NpgsqlCommand(
             """
@@ -247,8 +269,8 @@ public async Task<ActionResult<WorkOrderDto>> UpdateWorkOrderStatus(
             }
 
             currentStatus = reader.GetString(0).Trim().ToUpperInvariant();
-            requestedQty = reader.GetInt32(1);
-            currentCompletedQty = reader.GetInt32(2);
+            requestedQty = reader.GetInt64(1);
+            currentCompletedQty = reader.GetInt64(2);
         }
 
         if (!AllowedStatusTransitions.TryGetValue(currentStatus, out var nextAllowed) ||
@@ -378,8 +400,8 @@ public async Task<ActionResult<IReadOnlyList<WorkOrderStatusLogDto>>> GetWorkOrd
         CustomerName: reader.GetString(4),
         LotNo: reader.IsDBNull(5) ? null : reader.GetString(5),
         ServiceType: reader.IsDBNull(6) ? null : reader.GetString(6),
-        RequestedQty: reader.GetInt32(7),
-        CompletedQty: reader.GetInt32(8),
+        RequestedQty: reader.GetInt64(7),
+        CompletedQty: reader.GetInt64(8),
         Status: reader.GetString(9),
         DueDate: reader.IsDBNull(10) ? null : DateOnly.FromDateTime(reader.GetDateTime(10)),
         Remark: reader.IsDBNull(11) ? null : reader.GetString(11),

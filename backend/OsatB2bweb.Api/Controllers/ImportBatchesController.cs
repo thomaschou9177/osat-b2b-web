@@ -225,23 +225,24 @@ public class ImportBatchesController(NpgsqlDataSource dataSource) : ControllerBa
 
                 // 4. 檢核交期格式（可選，有填則需為 YYYY-MM-DD）
                 DateOnly? parsedDueDate = null;
-                if (!string.IsNullOrWhiteSpace(row.DueDate))
-                {
-                    if (!DateOnly.TryParseExact(
-                            row.DueDate.Trim(),
-                            "yyyy-MM-dd",
-                            CultureInfo.InvariantCulture,
-                            DateTimeStyles.None,
-                            out var d))
-                    {
-                        await InsertImportErrorAsync(
-                            conn, tx, batchId, rowNumber, woNo,
-                            "INVALID_DUE_DATE", $"dueDate 格式錯誤（需為 YYYY-MM-DD）：{row.DueDate}", rawPayload, ct);
-                        failedCount++;
-                        continue;
-                    }
-                    parsedDueDate = d;
-                }
+if (!string.IsNullOrWhiteSpace(row.DueDate))
+{
+    string[] allowedDateFormats = ["yyyy-MM-dd", "yyyy-M-d", "yyyy/MM/dd", "yyyy/M/d"];
+    if (!DateOnly.TryParseExact(
+            row.DueDate.Trim(),
+            allowedDateFormats,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out var d))
+    {
+        await InsertImportErrorAsync(
+            conn, tx, batchId, rowNumber, woNo,
+            "INVALID_DUE_DATE", $"dueDate 格式錯誤（需為 YYYY-MM-DD 或 YYYY/M/D）：{row.DueDate}", rawPayload, ct);
+        failedCount++;
+        continue;
+    }
+    parsedDueDate = d;
+}
 
                 // 5. 寫入 work_orders 與初始 work_order_status_logs
                 long newWorkOrderId;
@@ -266,8 +267,10 @@ public class ImportBatchesController(NpgsqlDataSource dataSource) : ControllerBa
                     insertWoCmd.Parameters.AddWithValue("service_type",
                         string.IsNullOrWhiteSpace(row.ServiceType) ? DBNull.Value : row.ServiceType.Trim());
                     insertWoCmd.Parameters.AddWithValue("requested_qty", row.RequestedQty.Value);
-                    insertWoCmd.Parameters.AddWithValue("due_date",
-                        parsedDueDate.HasValue ? parsedDueDate.Value : DBNull.Value);
+                    insertWoCmd.Parameters.Add(new NpgsqlParameter("due_date", NpgsqlTypes.NpgsqlDbType.Date)
+{
+    Value = parsedDueDate.HasValue ? parsedDueDate.Value : DBNull.Value
+});
                     insertWoCmd.Parameters.AddWithValue("remark",
                         string.IsNullOrWhiteSpace(row.Remark) ? DBNull.Value : row.Remark.Trim());
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   createImportBatch,
   createWorkOrder,
@@ -20,6 +20,7 @@ import type {
   WorkOrderStatusLog,
   WorkOrderSummaryReport,
 } from "./types/workOrder";
+import { parseWorkOrdersCsv } from "./utils/csvParser";
 
 const STATUS_OPTIONS: WorkOrderStatus[] = [
   "PENDING",
@@ -53,6 +54,25 @@ const SAMPLE_IMPORT_JSON = JSON.stringify(
   2
 );
 
+function parseWorkOrdersJson(jsonText: string): ImportWorkOrderRowPayload[] {
+  const cleaned = jsonText.replace(/^\uFEFF/, "").trim();
+  const parsed = JSON.parse(cleaned);
+
+  if (Array.isArray(parsed)) {
+    return parsed as ImportWorkOrderRowPayload[];
+  }
+
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    Array.isArray((parsed as { rows?: unknown }).rows)
+  ) {
+    return (parsed as { rows: ImportWorkOrderRowPayload[] }).rows;
+  }
+
+  throw new Error("JSON 檔案必須是陣列 [...] 或包含 rows 陣列的物件");
+}
+
 export default function App() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
@@ -83,8 +103,10 @@ export default function App() {
   const [statusReason, setStatusReason] = useState("");
 
   // 批次匯入
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [batchCode, setBatchCode] = useState("");
   const [sourceFilename, setSourceFilename] = useState("ui_batch_import.json");
+  const [selectedFileName, setSelectedFileName] = useState<string>("沒有選擇檔案");
   const [rowsJson, setRowsJson] = useState(SAMPLE_IMPORT_JSON);
   const [batches, setBatches] = useState<ImportBatch[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
@@ -154,6 +176,7 @@ export default function App() {
   async function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setInfoMsg(null);
     try {
       await createWorkOrder({
         workOrderNo,
@@ -168,6 +191,7 @@ export default function App() {
       setWorkOrderNo("");
       setLotNo("");
       setRemark("");
+      setInfoMsg("委工單建立成功");
       await loadWorkOrders();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "建立委工單失敗");
@@ -192,6 +216,7 @@ export default function App() {
     e.preventDefault();
     if (!selectedOrder) return;
     setErrorMsg(null);
+    setInfoMsg(null);
     try {
       const updated = await updateWorkOrderStatus(selectedOrder.id, {
         toStatus: nextStatus,
@@ -202,9 +227,49 @@ export default function App() {
       setSelectedOrder(updated);
       const orderLogs = await fetchWorkOrderLogs(updated.id);
       setLogs(orderLogs);
+      setInfoMsg(`工單 ${updated.workOrderNo} 狀態已更新為 ${updated.status}`);
       await loadWorkOrders();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "更新狀態失敗");
+    }
+  }
+
+  async function handleBatchFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setSelectedFileName(file.name);
+
+    try {
+      const text = await file.text();
+      const lowerName = file.name.toLowerCase();
+
+      let parsed: ImportWorkOrderRowPayload[];
+      if (lowerName.endsWith(".json") || file.type === "application/json") {
+        parsed = parseWorkOrdersJson(text);
+      } else if (lowerName.endsWith(".csv") || file.type === "text/csv") {
+        parsed = parseWorkOrdersCsv(text);
+      } else {
+        try {
+          parsed = parseWorkOrdersJson(text);
+        } catch {
+          parsed = parseWorkOrdersCsv(text);
+        }
+      }
+
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        throw new Error("檔案中沒有可匯入的資料列");
+      }
+
+      setSourceFilename(file.name);
+      setRowsJson(JSON.stringify(parsed, null, 2));
+      setInfoMsg(`已解析 ${file.name} 共 ${parsed.length} 筆資料，可檢視後按「執行批次匯入」`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "檔案解析失敗");
+    } finally {
+      e.target.value = "";
     }
   }
 
@@ -292,7 +357,7 @@ export default function App() {
   }
 
   return (
-    <div style={{ maxWidth: 1120, margin: "24px auto", padding: "0 16px", fontFamily: "sans-serif" }}>
+    <div style={{ maxWidth: 1120, margin: "24px auto", padding: "0 16px 48px", fontFamily: "sans-serif" }}>
       <h1>OSAT 委工單與狀態追蹤工作台</h1>
 
       {errorMsg && (
@@ -431,7 +496,7 @@ export default function App() {
 
       {/* 選中工單的狀態更新與歷程 */}
       {selectedOrder && (
-        <div style={{ padding: 16, border: "1px solid #cbd5e1", borderRadius: 8 }}>
+        <div style={{ padding: 16, border: "1px solid #cbd5e1", borderRadius: 8, marginBottom: 24 }}>
           <h3>
             工單詳情：{selectedOrder.workOrderNo}（目前狀態：{selectedOrder.status}）
           </h3>
@@ -472,7 +537,8 @@ export default function App() {
           </ul>
         </div>
       )}
-    {/* 報表彙整區塊 */}
+
+      {/* 報表彙整區塊 */}
       <section style={{ padding: 16, border: "1px solid #cbd5e1", borderRadius: 8, marginBottom: 28 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <h2 style={{ margin: 0 }}>委工單產能與完成率彙整報表</h2>
@@ -534,18 +600,40 @@ export default function App() {
 
       {/* 批次匯入與錯誤明細區塊 */}
       <section style={{ padding: 16, border: "1px solid #cbd5e1", borderRadius: 8 }}>
-        <h2 style={{ marginTop: 0 }}>批次匯入委工單（JSON Rows）</h2>
-        <form onSubmit={handleBatchImportSubmit} style={{ display: "grid", gap: 8, marginBottom: 20 }}>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input placeholder="批次代碼 (可留空自動產生)" value={batchCode} onChange={(e) => setBatchCode(e.target.value)} />
-            <input placeholder="來源檔名" value={sourceFilename} onChange={(e) => setSourceFilename(e.target.value)} />
-            <button type="submit">執行批次匯入</button>
+        <h2 style={{ marginTop: 0, textAlign: "center" }}>批次匯入委工單（JSON Rows）</h2>
+        <form onSubmit={handleBatchImportSubmit} style={{ display: "grid", gap: 10, marginBottom: 20 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              placeholder="批次代碼 (可留空自動產生)"
+              value={batchCode}
+              onChange={(e) => setBatchCode(e.target.value)}
+            />
+            <input
+              placeholder="來源檔名"
+              value={sourceFilename}
+              onChange={(e) => setSourceFilename(e.target.value)}
+            />
+            <span style={{ fontSize: 14 }}>選擇 CSV 或 JSON 檔</span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,.json,text/csv,application/json"
+              onChange={handleBatchFileChange}
+              style={{ display: "none" }}
+            />
+            <button type="button" onClick={() => fileInputRef.current?.click()}>
+              選擇檔案
+            </button>
+            <span style={{ fontSize: 14, color: "#4b5563" }}>{selectedFileName}</span>
+            <button type="submit" style={{ marginLeft: "auto" }}>
+              執行批次匯入
+            </button>
           </div>
           <textarea
             rows={8}
             value={rowsJson}
             onChange={(e) => setRowsJson(e.target.value)}
-            style={{ width: "100%", fontFamily: "monospace", padding: 8 }}
+            style={{ width: "100%", fontFamily: "monospace", padding: 8, boxSizing: "border-box" }}
           />
         </form>
 

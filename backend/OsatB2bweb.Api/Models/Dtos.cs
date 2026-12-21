@@ -16,8 +16,8 @@ public record WorkOrderDto(
     string CustomerName,
     string? LotNo,
     string? ServiceType,
-    int RequestedQty,
-    int CompletedQty,
+    long RequestedQty,
+    long CompletedQty,
     string Status,
     DateOnly? DueDate,
     string? Remark,
@@ -81,7 +81,7 @@ public record CreateWorkOrderRequest(
     long CustomerId,
     string? LotNo,
     string? ServiceType,
-    int RequestedQty,
+    long RequestedQty,
     DateOnly? DueDate,
     string? Remark,
     string? ChangedBy
@@ -89,7 +89,7 @@ public record CreateWorkOrderRequest(
 
 public record UpdateWorkOrderStatusRequest(
     string ToStatus,
-    int? CompletedQty,
+    long? CompletedQty,
     string? Reason,
     string? ChangedBy
 );
@@ -107,7 +107,7 @@ public record ImportWorkOrderRowItem(
     string? CustomerCode,
     string? LotNo,
     string? ServiceType,
-    int? RequestedQty,
+    long? RequestedQty,
     string? DueDate,
     string? Remark
 );

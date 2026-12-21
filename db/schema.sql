@@ -16,11 +16,11 @@ CREATE TABLE work_orders (
     work_order_no       VARCHAR(64)  NOT NULL UNIQUE,
     customer_id         BIGINT       NOT NULL REFERENCES customers(id),
     lot_no              VARCHAR(64)  NOT NULL,
-    service_type        VARCHAR(32)  NOT NULL, -- CP / FT / PKG / ENG
-    requested_qty       INTEGER      NOT NULL CHECK (requested_qty > 0),
-    completed_qty       INTEGER      NOT NULL DEFAULT 0 CHECK (completed_qty >= 0),
+    service_type        VARCHAR(32)  , -- CP / FT / PKG / ENG
+    requested_qty       BIGINT      NOT NULL CHECK (requested_qty > 0),
+    completed_qty       BIGINT      NOT NULL DEFAULT 0 CHECK (completed_qty >= 0),
     status              VARCHAR(24)  NOT NULL DEFAULT 'RECEIVED',
-    due_date            DATE         NOT NULL,
+    due_date            DATE         ,
     remark              TEXT,
     created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
