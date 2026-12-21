@@ -193,6 +193,9 @@ public async Task<ActionResult<IReadOnlyList<WorkOrderDto>>> GetWorkOrders(
             throw;
         }
     }
+
+
+
     [HttpPatch("{id:long}/status")]
 public async Task<ActionResult<WorkOrderDto>> UpdateWorkOrderStatus(
     long id,
@@ -205,10 +208,15 @@ public async Task<ActionResult<WorkOrderDto>> UpdateWorkOrderStatus(
     }
 
     var targetStatus = request.ToStatus.Trim().ToUpperInvariant();
-    var allowedStatuses = new HashSet<string> { "PENDING", "IN_PROGRESS", "HOLD", "COMPLETED", "CANCELLED" };
-    if (!allowedStatuses.Contains(targetStatus))
+    if (!AllowedStatusTransitions.ContainsKey(targetStatus))
     {
         return BadRequest(new { message = $"不支援的狀態值: {request.ToStatus}" });
+    }
+
+    var trimmedReason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
+    if ((targetStatus is "HOLD" or "CANCELLED") && trimmedReason is null)
+    {
+        return BadRequest(new { message = $"狀態變更為 {targetStatus} 時，必須填寫 reason 原因" });
     }
 
     await using var conn = await dataSource.OpenConnectionAsync(ct);
@@ -238,18 +246,39 @@ public async Task<ActionResult<WorkOrderDto>> UpdateWorkOrderStatus(
                 return NotFound(new { message = $"找不到委工單 ID: {id}" });
             }
 
-            currentStatus = reader.GetString(0);
+            currentStatus = reader.GetString(0).Trim().ToUpperInvariant();
             requestedQty = reader.GetInt32(1);
             currentCompletedQty = reader.GetInt32(2);
         }
 
-        var nextCompletedQty = request.CompletedQty ?? currentCompletedQty;
+        if (!AllowedStatusTransitions.TryGetValue(currentStatus, out var nextAllowed) ||
+            !nextAllowed.Contains(targetStatus))
+        {
+            await tx.RollbackAsync(ct);
+            return BadRequest(new
+            {
+                message = $"不允許的狀態流轉：{currentStatus} -> {targetStatus}"
+            });
+        }
+
+        var nextCompletedQty = request.CompletedQty
+            ?? (targetStatus == "COMPLETED" ? requestedQty : currentCompletedQty);
+
         if (nextCompletedQty < 0 || nextCompletedQty > requestedQty)
         {
             await tx.RollbackAsync(ct);
             return BadRequest(new
             {
                 message = $"completedQty 必須介於 0 與 requestedQty ({requestedQty}) 之間"
+            });
+        }
+
+        if (targetStatus == "COMPLETED" && nextCompletedQty <= 0)
+        {
+            await tx.RollbackAsync(ct);
+            return BadRequest(new
+            {
+                message = "工單標記為 COMPLETED 時，completedQty 必須大於 0"
             });
         }
 
@@ -285,7 +314,7 @@ public async Task<ActionResult<WorkOrderDto>> UpdateWorkOrderStatus(
             logCmd.Parameters.AddWithValue("changed_by",
                 string.IsNullOrWhiteSpace(request.ChangedBy) ? "SYSTEM" : request.ChangedBy.Trim());
             logCmd.Parameters.AddWithValue("reason",
-                string.IsNullOrWhiteSpace(request.Reason) ? DBNull.Value : request.Reason.Trim());
+                trimmedReason is null ? DBNull.Value : trimmedReason);
 
             await logCmd.ExecuteNonQueryAsync(ct);
         }
@@ -356,4 +385,13 @@ public async Task<ActionResult<IReadOnlyList<WorkOrderStatusLogDto>>> GetWorkOrd
         Remark: reader.IsDBNull(11) ? null : reader.GetString(11),
         CreatedAt: reader.GetFieldValue<DateTimeOffset>(12)
     );
+
+    private static readonly Dictionary<string, HashSet<string>> AllowedStatusTransitions = new()
+{
+    ["PENDING"] = ["IN_PROGRESS", "HOLD", "CANCELLED"],
+    ["IN_PROGRESS"] = ["IN_PROGRESS", "HOLD", "COMPLETED", "CANCELLED"],
+    ["HOLD"] = ["IN_PROGRESS", "CANCELLED"],
+    ["COMPLETED"] = [],
+    ["CANCELLED"] = []
+};
 }
