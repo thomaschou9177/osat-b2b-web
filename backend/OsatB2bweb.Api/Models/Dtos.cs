@@ -57,6 +57,25 @@ public record ImportErrorDto(
     DateTimeOffset CreatedAt
 );
 
+public record WorkOrderSummaryRowDto(
+    long CustomerId,
+    string CustomerCode,
+    string CustomerName,
+    string Status,
+    int WorkOrderCount,
+    long TotalRequestedQty,
+    long TotalCompletedQty,
+    double CompletionRate
+);
+
+public record WorkOrderSummaryReportDto(
+    int TotalWorkOrders,
+    long TotalRequestedQty,
+    long TotalCompletedQty,
+    double OverallCompletionRate,
+    IReadOnlyList<WorkOrderSummaryRowDto> Items
+);
+
 public record CreateWorkOrderRequest(
     string WorkOrderNo,
     long CustomerId,
