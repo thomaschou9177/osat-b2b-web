@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("OsatB2bweb.Api")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+b1928d623e38c793a07aee6102e01de8a1229ceb")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+5b4557c602ab7c9112f430fc047ae7085853b9ce")]
 [assembly: System.Reflection.AssemblyProductAttribute("OsatB2bweb.Api")]
 [assembly: System.Reflection.AssemblyTitleAttribute("OsatB2bweb.Api")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
