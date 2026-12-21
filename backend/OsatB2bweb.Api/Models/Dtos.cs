@@ -24,6 +24,16 @@ public record WorkOrderDto(
     DateTimeOffset CreatedAt
 );
 
+public record WorkOrderStatusLogDto(
+    long Id,
+    long WorkOrderId,
+    string? FromStatus,
+    string ToStatus,
+    string? ChangedBy,
+    string? Reason,
+    DateTimeOffset ChangedAt
+);
+
 public record CreateWorkOrderRequest(
     string WorkOrderNo,
     long CustomerId,
@@ -32,5 +42,12 @@ public record CreateWorkOrderRequest(
     int RequestedQty,
     DateOnly? DueDate,
     string? Remark,
+    string? ChangedBy
+);
+
+public record UpdateWorkOrderStatusRequest(
+    string ToStatus,
+    int? CompletedQty,
+    string? Reason,
     string? ChangedBy
 );
