@@ -1,16 +1,24 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  createImportBatch,
   createWorkOrder,
   fetchCustomers,
+  fetchImportBatchErrors,
+  fetchImportBatches,
   fetchWorkOrderLogs,
   fetchWorkOrders,
+  fetchWorkOrdersSummary,
   updateWorkOrderStatus,
 } from "./api/workOrdersApi";
 import type {
   Customer,
+  ImportBatch,
+  ImportError,
+  ImportWorkOrderRowPayload,
   WorkOrder,
   WorkOrderStatus,
   WorkOrderStatusLog,
+  WorkOrderSummaryReport,
 } from "./types/workOrder";
 
 const STATUS_OPTIONS: WorkOrderStatus[] = [
@@ -21,11 +29,36 @@ const STATUS_OPTIONS: WorkOrderStatus[] = [
   "CANCELLED",
 ];
 
+const SAMPLE_IMPORT_JSON = JSON.stringify(
+  [
+    {
+      workOrderNo: "WO-20261221-201",
+      customerCode: "CUST_B",
+      lotNo: "LOT-9001A",
+      serviceType: "FT",
+      requestedQty: 2000,
+      dueDate: "2026-12-30",
+      remark: "前端批次匯入測試",
+    },
+    {
+      workOrderNo: "WO-20261221-202",
+      customerCode: "CUST_B",
+      lotNo: "LOT-9002B",
+      serviceType: "CP",
+      requestedQty: -5,
+      dueDate: "2026-12-30",
+    },
+  ],
+  null,
+  2
+);
+
 export default function App() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   // 篩選條件
   const [filterCustomerId, setFilterCustomerId] = useState<number | "">("");
@@ -49,6 +82,17 @@ export default function App() {
   const [nextCompletedQty, setNextCompletedQty] = useState<number>(0);
   const [statusReason, setStatusReason] = useState("");
 
+  // 批次匯入
+  const [batchCode, setBatchCode] = useState("");
+  const [sourceFilename, setSourceFilename] = useState("ui_batch_import.json");
+  const [rowsJson, setRowsJson] = useState(SAMPLE_IMPORT_JSON);
+  const [batches, setBatches] = useState<ImportBatch[]>([]);
+  const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
+  const [batchErrors, setBatchErrors] = useState<ImportError[]>([]);
+
+  // 報表彙整
+  const [summary, setSummary] = useState<WorkOrderSummaryReport | null>(null);
+
   async function loadWorkOrders() {
     setLoading(true);
     setErrorMsg(null);
@@ -66,6 +110,27 @@ export default function App() {
     }
   }
 
+  async function loadBatches() {
+    try {
+      const list = await fetchImportBatches();
+      setBatches(list);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "載入匯入批次失敗");
+    }
+  }
+
+  async function loadSummary() {
+    try {
+      const report = await fetchWorkOrdersSummary({
+        customerId: filterCustomerId,
+        status: filterStatus,
+      });
+      setSummary(report);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "載入彙整報表失敗");
+    }
+  }
+
   useEffect(() => {
     fetchCustomers(true)
       .then((list) => {
@@ -77,8 +142,14 @@ export default function App() {
       });
 
     void loadWorkOrders();
+    void loadBatches();
+    void loadSummary();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function handleRefreshAll() {
+    await Promise.all([loadWorkOrders(), loadBatches(), loadSummary()]);
+  }
 
   async function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
@@ -137,6 +208,89 @@ export default function App() {
     }
   }
 
+  async function handleBatchImportSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    let parsedRows: ImportWorkOrderRowPayload[];
+    try {
+      const raw = JSON.parse(rowsJson);
+      if (!Array.isArray(raw) || raw.length === 0) {
+        setErrorMsg("匯入資料必須是非空的 JSON 陣列");
+        return;
+      }
+      parsedRows = raw;
+    } catch {
+      setErrorMsg("JSON 格式錯誤，請檢查括號與引號");
+      return;
+    }
+
+    try {
+      const createdBatch = await createImportBatch({
+        batchCode: batchCode.trim() || undefined,
+        sourceFilename: sourceFilename.trim() || "ui_batch_import.json",
+        changedBy: changedBy.trim() || "IMPORT_BATCH",
+        rows: parsedRows,
+      });
+      setBatchCode("");
+      setInfoMsg(
+        `批次 ${createdBatch.batchCode} 完成：總計 ${createdBatch.totalRows} 筆，成功 ${createdBatch.successRows} 筆，失敗 ${createdBatch.failedRows} 筆`
+      );
+      await handleRefreshAll();
+      await handleViewBatchErrors(createdBatch.id);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "批次匯入失敗");
+    }
+  }
+
+  async function handleViewBatchErrors(batchId: number) {
+    setSelectedBatchId(batchId);
+    setErrorMsg(null);
+    try {
+      const errs = await fetchImportBatchErrors(batchId);
+      setBatchErrors(errs);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "載入匯入錯誤明細失敗");
+    }
+  }
+
+  function handleExportSummaryCsv() {
+    if (!summary || summary.items.length === 0) return;
+    const headers = [
+      "CustomerCode",
+      "CustomerName",
+      "Status",
+      "WorkOrderCount",
+      "TotalRequestedQty",
+      "TotalCompletedQty",
+      "CompletionRate(%)",
+    ];
+    const lines = [
+      headers.join(","),
+      ...summary.items.map((row) =>
+        [
+          row.customerCode,
+          `"${row.customerName.replace(/"/g, '""')}"`,
+          row.status,
+          row.workOrderCount,
+          row.totalRequestedQty,
+          row.totalCompletedQty,
+          row.completionRate,
+        ].join(",")
+      ),
+    ];
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `work_orders_summary_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div style={{ maxWidth: 1120, margin: "24px auto", padding: "0 16px", fontFamily: "sans-serif" }}>
       <h1>OSAT 委工單與狀態追蹤工作台</h1>
@@ -144,6 +298,11 @@ export default function App() {
       {errorMsg && (
         <div style={{ padding: 12, marginBottom: 16, background: "#fee2e2", color: "#991b1b", borderRadius: 6 }}>
           {errorMsg}
+        </div>
+      )}
+      {infoMsg && (
+        <div style={{ padding: 12, marginBottom: 16, background: "#dcfce7", color: "#166534", borderRadius: 6 }}>
+          {infoMsg}
         </div>
       )}
 
@@ -223,8 +382,8 @@ export default function App() {
           onChange={(e) => setFilterKeyword(e.target.value)}
         />
 
-        <button type="button" onClick={() => void loadWorkOrders()}>
-          查詢
+        <button type="button" onClick={() => void handleRefreshAll()}>
+          查詢並更新報表
         </button>
       </div>
 
@@ -313,6 +472,134 @@ export default function App() {
           </ul>
         </div>
       )}
+    {/* 報表彙整區塊 */}
+      <section style={{ padding: 16, border: "1px solid #cbd5e1", borderRadius: 8, marginBottom: 28 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <h2 style={{ margin: 0 }}>委工單產能與完成率彙整報表</h2>
+          <button type="button" onClick={handleExportSummaryCsv} disabled={!summary || summary.items.length === 0}>
+            匯出 CSV
+          </button>
+        </div>
+
+        {summary && (
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 16 }}>
+              <div style={{ padding: 12, background: "#f8fafc", borderRadius: 6 }}>
+                <div>委工單總數</div>
+                <strong style={{ fontSize: 20 }}>{summary.totalWorkOrders}</strong>
+              </div>
+              <div style={{ padding: 12, background: "#f8fafc", borderRadius: 6 }}>
+                <div>需求總量</div>
+                <strong style={{ fontSize: 20 }}>{summary.totalRequestedQty}</strong>
+              </div>
+              <div style={{ padding: 12, background: "#f8fafc", borderRadius: 6 }}>
+                <div>完工總量</div>
+                <strong style={{ fontSize: 20 }}>{summary.totalCompletedQty}</strong>
+              </div>
+              <div style={{ padding: 12, background: "#f8fafc", borderRadius: 6 }}>
+                <div>整體完成率</div>
+                <strong style={{ fontSize: 20 }}>{summary.overallCompletionRate}%</strong>
+              </div>
+            </div>
+
+            <table width="100%" cellPadding={8} style={{ borderCollapse: "collapse" }}>
+              <thead>
+                <tr style={{ background: "#f3f4f6", textAlign: "left" }}>
+                  <th>客戶代號</th>
+                  <th>客戶名稱</th>
+                  <th>狀態</th>
+                  <th>工單數</th>
+                  <th>需求總量</th>
+                  <th>完工總量</th>
+                  <th>完成率</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.items.map((row, idx) => (
+                  <tr key={`${row.customerId}-${row.status}-${idx}`} style={{ borderBottom: "1px solid #e5e7eb" }}>
+                    <td>{row.customerCode}</td>
+                    <td>{row.customerName}</td>
+                    <td>{row.status}</td>
+                    <td>{row.workOrderCount}</td>
+                    <td>{row.totalRequestedQty}</td>
+                    <td>{row.totalCompletedQty}</td>
+                    <td>{row.completionRate}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+
+      {/* 批次匯入與錯誤明細區塊 */}
+      <section style={{ padding: 16, border: "1px solid #cbd5e1", borderRadius: 8 }}>
+        <h2 style={{ marginTop: 0 }}>批次匯入委工單（JSON Rows）</h2>
+        <form onSubmit={handleBatchImportSubmit} style={{ display: "grid", gap: 8, marginBottom: 20 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input placeholder="批次代碼 (可留空自動產生)" value={batchCode} onChange={(e) => setBatchCode(e.target.value)} />
+            <input placeholder="來源檔名" value={sourceFilename} onChange={(e) => setSourceFilename(e.target.value)} />
+            <button type="submit">執行批次匯入</button>
+          </div>
+          <textarea
+            rows={8}
+            value={rowsJson}
+            onChange={(e) => setRowsJson(e.target.value)}
+            style={{ width: "100%", fontFamily: "monospace", padding: 8 }}
+          />
+        </form>
+
+        <h3>匯入批次紀錄</h3>
+        <table width="100%" cellPadding={8} style={{ borderCollapse: "collapse", marginBottom: 16 }}>
+          <thead>
+            <tr style={{ background: "#f3f4f6", textAlign: "left" }}>
+              <th>ID</th>
+              <th>批次代碼</th>
+              <th>來源檔名</th>
+              <th>總數</th>
+              <th>成功</th>
+              <th>失敗</th>
+              <th>狀態</th>
+              <th>錯誤明細</th>
+            </tr>
+          </thead>
+          <tbody>
+            {batches.map((b) => (
+              <tr key={b.id} style={{ borderBottom: "1px solid #e5e7eb" }}>
+                <td>{b.id}</td>
+                <td>{b.batchCode}</td>
+                <td>{b.sourceFilename ?? "-"}</td>
+                <td>{b.totalRows}</td>
+                <td>{b.successRows}</td>
+                <td>{b.failedRows}</td>
+                <td>{b.status}</td>
+                <td>
+                  <button type="button" onClick={() => void handleViewBatchErrors(b.id)}>
+                    查看錯誤 ({b.failedRows})
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {selectedBatchId !== null && (
+          <div>
+            <h4>批次 #{selectedBatchId} 錯誤明細</h4>
+            {batchErrors.length === 0 ? (
+              <p>此批次沒有錯誤紀錄。</p>
+            ) : (
+              <ul>
+                {batchErrors.map((errItem) => (
+                  <li key={errItem.id}>
+                    第 {errItem.rowNumber} 列 | 工單號：{errItem.workOrderNo ?? "-"} | [{errItem.errorCode}] {errItem.errorMessage}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
